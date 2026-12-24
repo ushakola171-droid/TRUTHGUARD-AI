@@ -61,6 +61,11 @@ const HIGH_CREDIBILITY_DOMAINS = new Set([
   'cdc.gov',
   'nih.gov',
   'pib.gov.in',
+  'isro.gov.in',
+  'indianexpress.com',
+  'hindustantimes.com',
+  'ndtv.com',
+  'newscientist.com',
   'un.org',
   'news.un.org',
   'gov.uk',
@@ -69,6 +74,18 @@ const HIGH_CREDIBILITY_DOMAINS = new Set([
   'politifact.com',
   'altnews.in',
   'boomlive.in',
+]);
+
+const SOCIAL_MEDIA_EXCLUDED_DOMAINS = new Set([
+  'facebook.com',
+  'instagram.com',
+  'tiktok.com',
+  'twitter.com',
+  'x.com',
+  'reddit.com',
+  'pinterest.com',
+  'threads.net',
+  'linkedin.com',
 ]);
 
 const REFERENCE_DOMAINS = new Set([
@@ -174,7 +191,14 @@ function getConfiguredRssFeeds(): FeedConfig[] {
 
 export function classifyCredibilityTier(rawUrl: string): 'high' | 'reference' | 'standard' {
   const domain = extractDomain(rawUrl).toLowerCase();
-  if (domain.endsWith('.gov') || domain.endsWith('.edu') || domain.endsWith('.int')) {
+  if (
+    domain.endsWith('.gov') ||
+    domain.endsWith('.gov.in') ||
+    domain.endsWith('.nic.in') ||
+    domain.endsWith('.ac.in') ||
+    domain.endsWith('.edu') ||
+    domain.endsWith('.int')
+  ) {
     return 'reference';
   }
   if (REFERENCE_DOMAINS.has(domain)) return 'reference';
@@ -183,6 +207,22 @@ export function classifyCredibilityTier(rawUrl: string): 'high' | 'reference' | 
     if (domain.endsWith(`.${trusted}`)) return 'high';
   }
   return 'standard';
+}
+
+function isSocialMediaDomain(domain: string): boolean {
+  const clean = domain.toLowerCase().replace(/^www\./, '');
+  if (SOCIAL_MEDIA_EXCLUDED_DOMAINS.has(clean)) return true;
+  for (const social of SOCIAL_MEDIA_EXCLUDED_DOMAINS) {
+    if (clean.endsWith(`.${social}`)) return true;
+  }
+  return false;
+}
+
+function matchesDomain(candidateDomain: string, targetDomain: string): boolean {
+  const c = candidateDomain.toLowerCase().replace(/^www\./, '');
+  const t = targetDomain.toLowerCase().replace(/^www\./, '');
+  if (!c || !t) return false;
+  return c === t || c.endsWith(`.${t}`) || t.endsWith(`.${c}`);
 }
 
 function decodeXmlEntities(raw: string): string {
@@ -375,7 +415,10 @@ function parseRssOrAtomXml(
     const cleanUrl = sanitizeHttpUrl(rawLink);
     if (!rawTitle || !cleanUrl) continue;
 
-    const sourceTag = extractXmlTag(block, 'source');
+    const sourceTagMatch = block.match(/<source\b([^>]*)>([\s\S]*?)<\/source>/i);
+    const sourceTag = sourceTagMatch?.[2] ? decodeXmlEntities(sourceTagMatch[2]).trim() : undefined;
+    const sourceUrlAttrMatch = sourceTagMatch?.[1]?.match(/\burl=["']([^"']+)["']/i);
+    const sourceUrlAttr = sourceUrlAttrMatch?.[1] ? sanitizeHttpUrl(decodeXmlEntities(sourceUrlAttrMatch[1])) : null;
     const rawDesc = extractXmlTag(block, 'description') ?? extractXmlTag(block, 'content:encoded');
     const rawDate = extractXmlTag(block, 'pubDate') ?? extractXmlTag(block, 'dc:date');
 
@@ -387,7 +430,7 @@ function parseRssOrAtomXml(
       title = title.slice(0, idx).trim();
     }
 
-    const domain = extractDomain(cleanUrl);
+    const domain = sourceUrlAttr ? extractDomain(sourceUrlAttr) : extractDomain(cleanUrl);
     const snippet = rawDesc ? stripHtmlTags(rawDesc).slice(0, 320) : undefined;
     items.push({
       title,
@@ -397,7 +440,7 @@ function parseRssOrAtomXml(
       publishedDate: normalizeDateIso(rawDate),
       snippet: snippet && snippet.length > 10 ? snippet : undefined,
       provider,
-      credibilityTier: credibilityTierOverride ?? classifyCredibilityTier(cleanUrl),
+      credibilityTier: credibilityTierOverride ?? classifyCredibilityTier(sourceUrlAttr || cleanUrl),
     });
   }
 
@@ -621,14 +664,14 @@ async function searchGoogleNewsRss(
     const { text } = await fetchTextWithSafety(endpoint, SEARCH_TIMEOUT_MS, 1);
     const parsed = parseRssOrAtomXml(text, 'Google News', 'google_news_rss');
     const articles: RetrievedNewsArticle[] = parsed
-      .slice(0, 15)
+      .filter((item) => !isSocialMediaDomain(item.domain))
+      .slice(0, 20)
       .map((item) => ({
         ...item,
-        credibilityTier: classifyCredibilityTier(
-          item.publisher && !item.publisher.includes(' ')
-            ? `https://${item.publisher}`
-            : item.url
-        ),
+        credibilityTier:
+          item.domain && item.domain !== 'news.google.com'
+            ? classifyCredibilityTier(`https://${item.domain}`)
+            : classifyCredibilityTier(item.url),
         relevanceScore: computeRelevanceScore(
           `${item.title} ${item.snippet ?? ''} ${item.publisher}`,
           queryTokens
@@ -944,7 +987,7 @@ export function computeEvidenceConfidenceCeiling(
 
 export async function searchFreeNews(
   rawQueries: string[],
-  options: { language?: AppLanguage; excludeUrl?: string } = {}
+  options: { language?: AppLanguage; excludeUrl?: string; excludeDomain?: string } = {}
 ): Promise<{
   articles: RetrievedNewsArticle[];
   sourceLinks: SourceLink[];
@@ -1007,9 +1050,17 @@ export async function searchFreeNews(
     }
   };
   const excludeNorm = options.excludeUrl ? normalizeForExclude(options.excludeUrl) : null;
-  const filtered = excludeNorm
-    ? rawArticles.filter((a) => normalizeForExclude(a.url) !== excludeNorm)
-    : rawArticles;
+  const excludeDomain = options.excludeDomain?.trim().toLowerCase() || null;
+  const filtered = rawArticles.filter((a) => {
+    if (excludeNorm && normalizeForExclude(a.url) === excludeNorm) return false;
+    if (excludeDomain && (matchesDomain(a.domain, excludeDomain) || matchesDomain(extractDomain(a.url), excludeDomain))) {
+      return false;
+    }
+    if (a.provider === 'google_news_rss' && isSocialMediaDomain(a.domain)) {
+      return false;
+    }
+    return true;
+  });
 
   const uniqueArticles = deduplicateArticles(filtered)
     .sort((a, b) => {

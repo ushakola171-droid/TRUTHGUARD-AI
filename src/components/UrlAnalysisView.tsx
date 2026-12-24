@@ -67,7 +67,7 @@ export function UrlAnalysisView({ language, onReportCreated }: UrlAnalysisViewPr
         </p>
       </div>
 
-      <form onSubmit={handleSubmit} className="bg-white border border-slate-200 rounded-2xl p-6 space-y-5">
+      <form noValidate onSubmit={handleSubmit} className="bg-white border border-slate-200 rounded-2xl p-6 space-y-5">
         <div>
           <label htmlFor="article-url-input" className="block text-sm font-semibold text-navy-900 mb-1.5">
             News article URL
@@ -119,7 +119,7 @@ export function UrlAnalysisView({ language, onReportCreated }: UrlAnalysisViewPr
 
         <div className="flex flex-wrap items-center justify-between gap-4 pt-1">
           <p className="text-xs text-slate-500 max-w-md">
-            Private network addresses are blocked. If a website is paywalled or restricts automated access, verification falls back to web search and clearly notes limitations.
+            Security controls, Cloudflare, and paywalls are never bypassed. If a site returns HTTP 403, fallback verification automatically cross-checks independent sources (GDELT, Google News RSS, public RSS feeds, and official agencies).
           </p>
           <button
             type="submit"

@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   Copy,
   ExternalLink,
+  Info,
   MessageSquare,
   Trash2,
   XCircle,
@@ -208,6 +209,23 @@ export function ReportView({
                 </div>
               )}
 
+            {report.verdict === 'UNVERIFIED' &&
+              !(
+                report.verificationMode === 'free_news_search' &&
+                report.freeSearchMeta?.allProvidersFailed &&
+                report.sources.filter((s) => s.origin !== 'submitted_url').length === 0
+              ) && (
+                <div
+                  role="status"
+                  className="mt-3 rounded-xl border border-slate-300 bg-white/80 px-4 py-3 flex items-start gap-2.5 text-slate-800"
+                >
+                  <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+                  <p className="text-xs font-medium leading-relaxed">
+                    Sufficient reliable independent evidence is currently unavailable to confirm or refute this submission as Verified, False, or Misleading.
+                  </p>
+                </div>
+              )}
+
             {report.verificationMode !== 'free_news_search' && report.groundingUsed === false && (
               <div
                 role="status"
@@ -292,7 +310,20 @@ export function ReportView({
                   }}
                 />
               </div>
-              <p className="mt-1.5 text-[11px] text-slate-500">{report.confidenceLabel}</p>
+              <p className="mt-1.5 text-[11px] text-slate-600 leading-snug">{report.confidenceLabel}</p>
+              {report.freeSearchMeta?.confidenceFactors && (
+                <p className="mt-1.5 text-[11px] text-slate-500 leading-snug">
+                  Based on {report.freeSearchMeta.confidenceFactors.independentDomains} independent{' '}
+                  {report.freeSearchMeta.confidenceFactors.independentDomains === 1 ? 'source' : 'sources'}
+                  {report.freeSearchMeta.confidenceFactors.highCredibilityCount > 0
+                    ? ` (${report.freeSearchMeta.confidenceFactors.highCredibilityCount} high-credibility/official)`
+                    : ''}
+                  {report.modalityDetails.kind === 'url' && report.modalityDetails.fetchStatus === 'inaccessible'
+                    ? ' via fallback search'
+                    : ''}
+                  . Capped at {report.freeSearchMeta.confidenceFactors.maxEvidenceConfidence}%.
+                </p>
+              )}
             </div>
           </div>
         </div>
@@ -389,7 +420,7 @@ export function ReportView({
               <span
                 className={
                   report.modalityDetails.fetchStatus === 'inaccessible'
-                    ? 'font-semibold text-amber-800'
+                    ? 'font-medium text-navy-700'
                     : 'font-medium text-slate-700'
                 }
               >
@@ -397,11 +428,9 @@ export function ReportView({
                   ? 'Direct article content extracted'
                   : report.modalityDetails.fetchStatus === 'partial'
                     ? 'Partial metadata extracted'
-                    : `Direct access blocked${
-                        report.modalityDetails.httpStatus
-                          ? ` (HTTP ${report.modalityDetails.httpStatus})`
-                          : ''
-                      }`}
+                    : (report.modalityDetails.fallbackSourceCount ?? 0) > 0
+                      ? 'Verified via independent sources'
+                      : 'Independent search mode (site restricts direct fetch)'}
               </span>
               {report.modalityDetails.evidenceBasis && (
                 <>
@@ -431,30 +460,26 @@ export function ReportView({
               )}
 
             {(report.modalityDetails.fetchMessage || report.modalityDetails.fallbackTriggered) && (
-              <div className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-3.5 py-2.5 space-y-1.5">
+              <div className="text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5 space-y-1.5">
                 {report.modalityDetails.fetchStatus === 'inaccessible' && (
-                  <p className="font-semibold text-amber-950 flex items-center gap-1.5">
-                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-700" aria-hidden="true" />
-                    <span>
-                      {report.modalityDetails.httpStatus
-                        ? t('report.urlBlockedTitle', { status: report.modalityDetails.httpStatus })
-                        : 'Direct Access Blocked'}
-                    </span>
+                  <p className="font-semibold text-navy-900 flex items-center gap-1.5">
+                    <Info className="w-3.5 h-3.5 shrink-0 text-navy-700" aria-hidden="true" />
+                    <span>{t('report.urlBlockedTitle')}</span>
                   </p>
                 )}
                 {report.modalityDetails.fetchMessage && (
-                  <p className="leading-relaxed">{report.modalityDetails.fetchMessage}</p>
+                  <p className="leading-relaxed text-slate-700">{report.modalityDetails.fetchMessage}</p>
                 )}
                 {typeof report.modalityDetails.fallbackSourceCount === 'number' &&
                   report.modalityDetails.fetchStatus === 'inaccessible' && (
-                    <p className="font-medium text-amber-950">
+                    <p className="font-medium text-navy-900">
                       {report.modalityDetails.fallbackSourceCount > 0
                         ? t('report.urlFallbackCount', { count: report.modalityDetails.fallbackSourceCount })
                         : t('report.urlFallbackNone')}
                     </p>
                   )}
                 {report.modalityDetails.fetchStatus === 'inaccessible' && (
-                  <p className="text-[11px] text-amber-800">{t('report.urlNoBypassNote')}</p>
+                  <p className="text-[11px] text-slate-500">{t('report.urlNoBypassNote')}</p>
                 )}
               </div>
             )}
@@ -741,11 +766,14 @@ export function ReportView({
             <ul className="space-y-3">
               {report.supportingEvidence.map((item, idx) => {
                 const href = safeExternalHref(item.sourceUrl);
+                const matchedSource = href
+                  ? report.sources.find((s) => s.url === item.sourceUrl || safeExternalHref(s.url) === href)
+                  : undefined;
                 return (
                   <li key={idx} className="text-sm text-slate-800 leading-relaxed border-b border-slate-100 pb-3 last:border-none last:pb-0">
                     <p>{item.point}</p>
-                    {(item.sourceTitle || href) && (
-                      <div className="mt-1 text-xs text-slate-500">
+                    {(item.sourceTitle || href || matchedSource) && (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
                         {href ? (
                           <a
                             href={href}
@@ -754,11 +782,19 @@ export function ReportView({
                             referrerPolicy="no-referrer"
                             className="inline-flex items-center gap-1 text-navy-700 hover:underline"
                           >
-                            <span>{item.sourceTitle || href}</span>
+                            <span>{matchedSource?.publisher || item.sourceTitle || href}</span>
                             <ExternalLink className="w-3 h-3" aria-hidden="true" />
                           </a>
                         ) : (
-                          <span>Source: {item.sourceTitle}</span>
+                          <span>Source: {matchedSource?.publisher || item.sourceTitle}</span>
+                        )}
+                        {matchedSource?.publishedDate && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono text-[11px]">
+                              {formatDateTime(matchedSource.publishedDate)}
+                            </span>
+                          </>
                         )}
                       </div>
                     )}
@@ -784,11 +820,14 @@ export function ReportView({
             <ul className="space-y-3">
               {report.contradictingEvidence.map((item, idx) => {
                 const href = safeExternalHref(item.sourceUrl);
+                const matchedSource = href
+                  ? report.sources.find((s) => s.url === item.sourceUrl || safeExternalHref(s.url) === href)
+                  : undefined;
                 return (
                   <li key={idx} className="text-sm text-slate-800 leading-relaxed border-b border-slate-100 pb-3 last:border-none last:pb-0">
                     <p>{item.point}</p>
-                    {(item.sourceTitle || href) && (
-                      <div className="mt-1 text-xs text-slate-500">
+                    {(item.sourceTitle || href || matchedSource) && (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
                         {href ? (
                           <a
                             href={href}
@@ -797,11 +836,19 @@ export function ReportView({
                             referrerPolicy="no-referrer"
                             className="inline-flex items-center gap-1 text-navy-700 hover:underline"
                           >
-                            <span>{item.sourceTitle || href}</span>
+                            <span>{matchedSource?.publisher || item.sourceTitle || href}</span>
                             <ExternalLink className="w-3 h-3" aria-hidden="true" />
                           </a>
                         ) : (
-                          <span>Source: {item.sourceTitle}</span>
+                          <span>Source: {matchedSource?.publisher || item.sourceTitle}</span>
+                        )}
+                        {matchedSource?.publishedDate && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono text-[11px]">
+                              {formatDateTime(matchedSource.publishedDate)}
+                            </span>
+                          </>
                         )}
                       </div>
                     )}
@@ -969,7 +1016,7 @@ export function ReportView({
                         <span
                           className={
                             src.accessType === 'blocked_submitted_url'
-                              ? 'font-semibold text-amber-800'
+                              ? 'font-medium text-slate-500'
                               : src.accessType === 'direct_article'
                                 ? 'font-semibold text-emerald-700'
                                 : src.accessType === 'user_provided'

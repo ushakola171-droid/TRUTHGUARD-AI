@@ -1874,7 +1874,7 @@ export async function verifyUrl(params: {
   const language: AppLanguage = params.language ?? 'en';
   const normalizedKeyUrls = (params.sourceUrls ?? []).map((u) => u.trim().toLowerCase()).filter(Boolean).sort().join('|');
   const cacheKey = hashCacheKey([
-    'url-v3',
+    'url-v5',
     language,
     params.url.toLowerCase(),
     claimText.toLowerCase(),
@@ -1967,10 +1967,11 @@ Return ONLY valid JSON.`,
         }
       }
 
-      // Stage 2: Free External News Search (excluding the submitted URL itself to prevent self-verification!)
+      // Stage 2: Free External News Search (excluding the submitted URL AND blocked publisher domain to prevent self-verification!)
       const freeSearch = await searchFreeNews(queries, {
         language,
         excludeUrl: submittedUrlClean,
+        excludeDomain: isDirectBlocked ? fetchedArticle.domain : undefined,
       });
 
       const submittedLink: SourceLink = {
@@ -1978,7 +1979,7 @@ Return ONLY valid JSON.`,
         title:
           fetchedArticle.title ||
           (isDirectBlocked
-            ? `Blocked article (${fetchedArticle.domain}${fetchedArticle.httpStatus ? ` · HTTP ${fetchedArticle.httpStatus}` : ''})`
+            ? `Submitted article (${fetchedArticle.domain} — not directly read)`
             : `Submitted Article (${fetchedArticle.domain})`),
         domain: fetchedArticle.domain,
         publisher: fetchedArticle.authorOrOutlet || fetchedArticle.domain,
@@ -2045,7 +2046,11 @@ ${buildLanguageInstruction(language)}
 ${hasIndependentEvidence ? FREE_SEARCH_SYSTEM_ADDENDUM : NO_EXTERNAL_EVIDENCE_ADDENDUM}
 
 Task: Cross-check the submitted news article against INDEPENDENT external sources below. Do NOT treat the submitted article itself as independent corroboration.
-${isDirectBlocked ? `CRITICAL HTTP ${fetchedArticle.httpStatus ?? 'BLOCKED'} FALLBACK RULE: Direct access to ${fetchedArticle.domain} was blocked and the article text was NOT fetched. State clearly in your explanation that direct fetching was blocked (${fetchedArticle.fallbackReason || 'access restricted'}) and that this evaluation relies strictly on search-based/independent evidence (never claim the blocked article was read). If no reliable alternative evidence is present, verdict MUST be UNVERIFIED.` : ''}
+${isDirectBlocked ? `CRITICAL HTTP ${fetchedArticle.httpStatus ?? 'BLOCKED'} FALLBACK RULES:
+- Direct access to ${fetchedArticle.domain} was blocked (${fetchedArticle.fallbackReason || 'access restricted'}) and the article body was NOT fetched or bypassed.
+- Extract concrete, checkable factual claims directly from the accessible INDEPENDENT sources below (citing who, what, when, and where) and compare them to identify supporting vs. contradicting evidence.
+- NEVER mark a claim SUPPORTED/VERIFIED merely because search results exist on the same topic. Only assign SUPPORTED/VERIFIED when at least two credible or official independent sources directly corroborate the core claim/event. Assign MISLEADING when facts are partially accurate with missing/changed context, dates, or framing; FALSE when credible independent evidence directly contradicts the core claim; and UNVERIFIED when evidence is insufficient, indirect, or conflicting.
+- State clearly in your explanation that direct fetching was blocked (${fetchedArticle.fallbackReason || 'access restricted'}) and that this evaluation relies strictly on accessible independent sources.` : ''}
 - Evidence strength ceiling: maximum confidence is ${confidenceFactors.maxEvidenceConfidence}%.`,
           input: `${articleSummaryLines.join('\n\n')}\n\nEXTRACTED CLAIMS:\n${stage1.extractedClaims.map((c, i) => `${i + 1}. ${c}`).join('\n') || 'None extracted'}${newsBlock}${userSourcesBlock}`,
           schema: {
@@ -2095,22 +2100,39 @@ ${isDirectBlocked ? `CRITICAL HTTP ${fetchedArticle.httpStatus ?? 'BLOCKED'} FAL
         hasNoExternalEvidence: !hasIndependentEvidence,
       });
 
-      // Extra safety invariant: blocked article + zero independent evidence MUST be UNVERIFIED
+      // Extra safety invariant:
+      // 1) Blocked article + zero independent evidence MUST be UNVERIFIED.
+      // 2) Never mark a blocked article VERIFIED/SUPPORTED merely because a single non-credible search result exists.
+      const lacksCorroborationForVerified =
+        isDirectBlocked &&
+        guarded.verdict === 'SUPPORTED' &&
+        confidenceFactors.independentDomains < 2 &&
+        confidenceFactors.highCredibilityCount === 0 &&
+        confidenceFactors.userSourcesCount === 0;
+
       const finalVerdict: Verdict =
-        isDirectBlocked && !hasIndependentEvidence ? 'UNVERIFIED' : guarded.verdict;
+        (isDirectBlocked && !hasIndependentEvidence) || lacksCorroborationForVerified
+          ? 'UNVERIFIED'
+          : guarded.verdict;
       const finalConfidence =
-        isDirectBlocked && !hasIndependentEvidence ? Math.min(guarded.confidence, 20) : guarded.confidence;
+        isDirectBlocked && !hasIndependentEvidence
+          ? Math.min(guarded.confidence, 20)
+          : lacksCorroborationForVerified
+            ? Math.min(guarded.confidence, 40)
+            : guarded.confidence;
 
       const accessNote = isDirectBlocked
         ? `Note: Direct fetching of ${fetchedArticle.domain} was blocked (${fetchedArticle.fallbackReason || `HTTP ${fetchedArticle.httpStatus ?? 'restricted'}`}). The article body was NOT retrieved or bypassed. ${
             hasIndependentEvidence
-              ? `This report is based on ${externalEvidenceCount} accessible independent source(s) found via fallback search.`
-              : 'No reliable alternative independent reports were found, so the verdict is UNVERIFIED.'
+              ? lacksCorroborationForVerified
+                ? `Fallback search found ${externalEvidenceCount} source(s), but without at least two independent sources or an official/credible publisher corroborating the core claim, it cannot be marked Verified and is classified as UNVERIFIED.`
+                : `This report is based on ${externalEvidenceCount} accessible independent source(s) found via fallback search.`
+              : 'No reliable alternative independent reports were found, so sufficient evidence is unavailable and the verdict is UNVERIFIED.'
           }`
         : '';
 
       const finalExplanation =
-        accessNote && !guarded.explanation.includes('blocked')
+        accessNote && (!guarded.explanation.includes('blocked') || lacksCorroborationForVerified)
           ? `${accessNote}\n\n${guarded.explanation}`
           : guarded.explanation;
 
@@ -2128,8 +2150,10 @@ ${isDirectBlocked ? `CRITICAL HTTP ${fetchedArticle.httpStatus ?? 'BLOCKED'} FAL
         confidence: finalConfidence,
         confidenceLabel:
           isDirectBlocked && !hasIndependentEvidence
-            ? 'Unverified — Direct Access Blocked & No Independent Evidence'
-            : guarded.confidenceLabel,
+            ? 'Unverified — Publisher Restricted Access & No Independent Evidence'
+            : lacksCorroborationForVerified
+              ? 'Unverified — Insufficient Independent Corroboration'
+              : guarded.confidenceLabel,
         summary: parsed.summary,
         explanation: finalExplanation,
         extractedClaims: guarded.extractedClaims,

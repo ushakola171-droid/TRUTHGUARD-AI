@@ -287,29 +287,29 @@ export async function safelyFetchArticle(submittedUrl: string): Promise<FetchedA
         let fallbackReason: string;
         if (response.status === 403) {
           fallbackReason = protectionHint
-            ? `HTTP 403 Forbidden (${protectionHint} blocked automated access)`
-            : 'HTTP 403 Forbidden (site blocked automated access)';
+            ? `Publisher restricted automated access (HTTP 403 / ${protectionHint})`
+            : 'Publisher restricted automated access (HTTP 403)';
           message =
-            `HTTP 403 Forbidden: ${targetDomain} blocked direct automated server access` +
-            `${protectionHint ? ` (${protectionHint} protection/WAF)` : ''}. ` +
-            `TRUTHGUARD AI never bypasses paywalls, logins, or access controls. Falling back to independent free news search (GDELT, Google News RSS, public RSS feeds, and official sources).`;
+            `${targetDomain} restricts automated server access (HTTP 403` +
+            `${protectionHint ? ` via ${protectionHint}` : ''}), so the article text was not read directly. ` +
+            `TRUTHGUARD AI never bypasses site protections and automatically checks this story using accessible independent news sources.`;
         } else if (response.status === 401) {
           fallbackReason = protectionHint
-            ? `HTTP 401 Unauthorized (${protectionHint} requires authorization or blocks bots)`
-            : 'HTTP 401 Unauthorized (login or access control required)';
+            ? `Publisher requires sign-in (${protectionHint})`
+            : 'Publisher requires sign-in or authorization';
           message =
-            `HTTP 401 Unauthorized: ${targetDomain} requires authentication or blocks automated requests` +
+            `${targetDomain} requires authentication or restricts automated requests` +
             `${protectionHint ? ` (${protectionHint})` : ''}. ` +
-            `Falling back to independent free news search without bypassing access controls.`;
+            `Automatically checking accessible independent news sources instead.`;
         } else if (response.status === 451) {
-          fallbackReason = 'HTTP 451 Unavailable For Legal Reasons';
-          message = `HTTP 451: ${targetDomain} restricted direct access for legal/regional reasons. Falling back to independent free news search.`;
+          fallbackReason = 'Regional or legal access restriction (HTTP 451)';
+          message = `${targetDomain} restricts direct access for regional or legal reasons. Checking accessible independent news sources instead.`;
         } else if (response.status === 429) {
-          fallbackReason = 'HTTP 429 Too Many Requests (rate limited by publisher)';
-          message = `HTTP 429: ${targetDomain} temporarily rate-limited direct fetching. Falling back to independent free news search.`;
+          fallbackReason = 'Publisher rate limit (HTTP 429)';
+          message = `${targetDomain} temporarily rate-limited direct requests. Checking accessible independent news sources instead.`;
         } else {
-          fallbackReason = `HTTP ${response.status} response from ${targetDomain}`;
-          message = `The site returned HTTP ${response.status}. Direct article text could not be fetched; falling back to independent free news search.`;
+          fallbackReason = `Publisher returned HTTP ${response.status}`;
+          message = `${targetDomain} did not serve article text directly (HTTP ${response.status}). Checking accessible independent news sources instead.`;
         }
 
         return {
