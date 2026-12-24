@@ -1,0 +1,6 @@
+{
+  "name": "TRUTHGUARD AI",
+  "description": "AI-powered multimodal misinformation detection and evidence-based fact verification for text, images, videos, and news URLs.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
